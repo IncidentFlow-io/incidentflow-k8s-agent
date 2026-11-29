@@ -81,3 +81,43 @@ func TestRevokedAgentWaitsForNewTokenAndReplacesCredentials(t *testing.T) {
 		t.Fatalf("unexpected registration attempts: %+v", called)
 	}
 }
+
+type delayedCredentials struct {
+	mu    sync.Mutex
+	loads int
+}
+
+func (s *delayedCredentials) Load(context.Context) (auth.Identity, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loads++
+	if s.loads < 3 {
+		return auth.Identity{}, nil
+	}
+	return auth.Identity{AgentID: "agent_1", Token: "agent-token"}, nil
+}
+
+func (s *delayedCredentials) Save(context.Context, auth.Identity) error { return nil }
+
+func TestReadOnlyAgentWaitsForProvisionedCredentials(t *testing.T) {
+	a := New(config.Config{ClusterName: "incidentflow-agent"}, zap.NewNop())
+	store := &delayedCredentials{}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	identity, err := a.waitForCredentials(ctx, store, 5*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.AgentID != "agent_1" || store.loads != 3 {
+		t.Fatalf("identity=%+v loads=%d", identity, store.loads)
+	}
+}
+
+func TestReadOnlyAgentStopsWaitingOnShutdown(t *testing.T) {
+	a := New(config.Config{ClusterName: "incidentflow-agent"}, zap.NewNop())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := a.waitForCredentials(ctx, &savedCredentials{}, time.Millisecond); err == nil {
+		t.Fatal("expected an error after shutdown")
+	}
+}
