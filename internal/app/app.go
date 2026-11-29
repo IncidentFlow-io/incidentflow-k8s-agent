@@ -113,7 +113,11 @@ func (a *App) identity(ctx context.Context, store auth.CredentialStore, tokenSou
 		return identity, nil
 	}
 	if !a.cfg.CredentialsWriteEnabled {
-		return auth.Identity{}, errors.New("agent credentials are absent; provision agent_id and agent_token through an external Secret manager")
+		// The installer (incidentflow CLI or an external Secret manager)
+		// writes agent_id and agent_token after the Deployment may already
+		// be running. Wait for them instead of exiting into CrashLoopBackOff.
+		a.logger.Warn("agent credentials are absent; waiting for agent_id and agent_token to be provisioned in the credentials Secret")
+		return a.waitForCredentials(ctx, store, credentialsPollInterval)
 	}
 	registrationToken, err := a.registrationToken(ctx, tokenSource)
 	if err != nil {
@@ -133,6 +137,24 @@ func (a *App) identity(ctx context.Context, store auth.CredentialStore, tokenSou
 		)
 	}
 	return identity, nil
+}
+
+// credentialsPollInterval is how often a waiting agent re-reads its Secret.
+const credentialsPollInterval = 5 * time.Second
+
+// waitForCredentials blocks until the credentials Secret holds a complete
+// identity. Read errors are retried: the Secret may not exist yet.
+func (a *App) waitForCredentials(ctx context.Context, store auth.CredentialStore, pollInterval time.Duration) (auth.Identity, error) {
+	for {
+		identity, err := store.Load(ctx)
+		if err == nil && identity.Valid() {
+			a.logger.Info("agent credentials provisioned")
+			return identity, nil
+		}
+		if !waitContext(ctx, pollInterval) {
+			return auth.Identity{}, errors.New("agent credentials were not provisioned before shutdown")
+		}
+	}
 }
 
 // waitForUpdatedCredentials supports rotation without granting the agent write
