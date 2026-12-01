@@ -5,6 +5,8 @@
 {{- if eq (len .Values.networkPolicy.kubernetesAPICIDRs) 0 }}
 {{- fail "networkPolicy.kubernetesAPICIDRs must contain the Kubernetes API CIDR(s)" }}
 {{- end }}
+{{- /* Defaulted here too: upgrades with --reuse-values keep the old values and skip values.yaml. */}}
+{{- $apiPorts := .Values.networkPolicy.kubernetesAPIPorts | default (list 443 6443) }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -29,15 +31,19 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Kubernetes API only, on HTTPS.
+    # Kubernetes API only, on HTTPS. Most CNIs apply policy after kube-proxy
+    # rewrites the kubernetes ClusterIP (:443) to the API server endpoint, which
+    # listens on 6443 on kubeadm, k3s, kind and similar clusters. List every port.
     - to:
 {{- range .Values.networkPolicy.kubernetesAPICIDRs }}
         - ipBlock:
             cidr: {{ . | quote }}
 {{- end }}
       ports:
+{{- range $apiPorts }}
         - protocol: TCP
-          port: 443
+          port: {{ . }}
+{{- end }}
     # IncidentFlow Gateway only, on WSS/HTTPS.
     - to:
 {{- range .Values.networkPolicy.gatewayCIDRs }}

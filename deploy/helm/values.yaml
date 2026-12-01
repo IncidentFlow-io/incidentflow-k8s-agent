@@ -78,6 +78,11 @@ networkPolicy:
   enabled: true
   gatewayCIDRs: []
   kubernetesAPICIDRs: []
+  # Ports of the Kubernetes API: the kubernetes Service port (443) and the API
+  # server endpoint port behind it (6443 on kubeadm, k3s, kind, RKE2, Talos).
+  # Policy is usually applied after kube-proxy DNAT, so both must be allowed.
+  # Check with: kubectl get endpoints kubernetes
+  kubernetesAPIPorts: [443, 6443]
   # Required only for workloads injected with an Istio sidecar. These are the
   # ClusterIP CIDRs of istiod's XDS/SDS service, on port 15012.
   istioControlPlaneCIDRs: []

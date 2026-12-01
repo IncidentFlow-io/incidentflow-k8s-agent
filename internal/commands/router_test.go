@@ -3,12 +3,16 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/incidentflow/incidentflow-k8s-agent/internal/kube"
 	"github.com/incidentflow/incidentflow-k8s-agent/internal/security"
 	apiv1 "github.com/incidentflow/incidentflow-k8s-agent/pkg/api/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 type fakeKube struct{}
@@ -69,15 +73,43 @@ func TestRouterDeniesNamespace(t *testing.T) {
 }
 
 func TestRouterFiltersDeniedNamespaces(t *testing.T) {
-	router := NewRouter(fakeKube{}, security.NewNamespaceGuard([]string{"prod"}, nil), security.Limits{DefaultTailLines: 200, MaxTailLines: 1000, MaxLogBytes: 100})
-	resp := router.Handle(context.Background(), apiv1.Command{ID: "req", Type: apiv1.MessageTypeCommand, Action: ActionListNamespaces})
+	router := NewRouter(fakeKube{}, security.NewNamespaceGuard([]string{"prod", "kube-system", "payments"}, nil), security.Limits{})
+	resp := router.Handle(context.Background(), apiv1.Command{
+		ID: "req", Type: apiv1.MessageTypeCommand, Action: ActionListNamespaces,
+		AccessPolicy: &apiv1.AccessPolicy{NamespaceMode: "selected", Namespaces: []string{"prod", "kube-system"}, Version: 1},
+	})
 	if resp.Status != apiv1.StatusSuccess {
 		t.Fatalf("unexpected response: %#v", resp)
 	}
 	data := resp.Data.(map[string]any)
 	namespaces := data["namespaces"].([]any)
-	if len(namespaces) != 1 {
-		t.Fatalf("expected one namespace after filtering, got %d", len(namespaces))
+	if !reflect.DeepEqual(namespaces, []any{map[string]string{"name": "prod"}}) {
+		t.Fatalf("unexpected namespaces: %#v", namespaces)
+	}
+}
+
+type discoveryForbiddenKube struct{ fakeKube }
+
+func (discoveryForbiddenKube) ListNamespaces(context.Context) ([]kube.Namespace, error) {
+	return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", errors.New("list forbidden"))
+}
+
+func TestRouterFallsBackToAllowlistWhenDiscoveryIsForbidden(t *testing.T) {
+	guard := security.NewNamespaceGuard([]string{"default", "demo", "kube-system"}, nil)
+	router := NewRouter(discoveryForbiddenKube{}, guard, security.Limits{})
+	resp := router.Handle(context.Background(), apiv1.Command{
+		ID: "req", Type: apiv1.MessageTypeCommand, Action: ActionDiscoverNamespaces,
+	})
+	want := map[string]any{
+		"namespaces": []any{
+			map[string]string{"name": "default", "status": "Unknown"},
+			map[string]string{"name": "demo", "status": "Unknown"},
+		},
+		"complete": true,
+		"source":   "agent-allowlist",
+	}
+	if resp.Status != apiv1.StatusSuccess || !reflect.DeepEqual(resp.Data, want) {
+		t.Fatalf("unexpected discovery response: %#v", resp)
 	}
 }
 

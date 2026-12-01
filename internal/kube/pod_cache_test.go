@@ -57,7 +57,10 @@ func TestWatchHealthAndFreshnessAreIndependent(t *testing.T) {
 func TestPodInformerConcurrentReadAvoidsAPIAtScale(t *testing.T) {
 	for _, count := range []int{3000, 10000} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			// Exercise concurrent cache reads independently of the shorter production
+			// freshness window, which has its own test. Race instrumentation slows reads.
+			const burstTimeout = time.Minute
+			ctx, cancel := context.WithTimeout(context.Background(), burstTimeout)
 			defer cancel()
 			objects := make([]runtime.Object, count)
 			for i := range objects {
@@ -83,7 +86,7 @@ func TestPodInformerConcurrentReadAvoidsAPIAtScale(t *testing.T) {
 			var reads sync.WaitGroup
 			for range 100 {
 				reads.Go(func() {
-					pods, hit, err := service.ListPods(ctx, "shop", MaxPodCacheAge)
+					pods, hit, err := service.ListPods(ctx, "shop", burstTimeout)
 					if err != nil || !hit || len(pods) != count {
 						t.Errorf("expected %d cached pods, got %d, hit=%v err=%v", count, len(pods), hit, err)
 					}

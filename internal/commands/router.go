@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -49,6 +50,16 @@ func (r *Router) dispatch(ctx context.Context, cmd apiv1.Command) (any, error) {
 	switch cmd.Action {
 	case ActionDiscoverNamespaces:
 		namespaces, err := r.kube.ListNamespaces(ctx)
+		if apierrors.IsForbidden(err) {
+			allowed := r.guard.AllowedNamespaces()
+			items := make([]any, 0, len(allowed))
+			for _, name := range allowed {
+				items = append(items, map[string]string{"name": name, "status": "Unknown"})
+			}
+			return map[string]any{
+				"namespaces": items, "complete": true, "source": "agent-allowlist",
+			}, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -67,6 +78,11 @@ func (r *Router) dispatch(ctx context.Context, cmd apiv1.Command) (any, error) {
 		namespaces := r.guard.AllowedNamespaces()
 		filtered := make([]any, 0, len(namespaces))
 		for _, namespace := range namespaces {
+			policy := cmd.AccessPolicy
+			if policy != nil && policy.NamespaceMode == "selected" && len(policy.Namespaces) > 0 &&
+				!slices.Contains(policy.Namespaces, namespace) {
+				continue
+			}
 			filtered = append(filtered, map[string]string{"name": namespace})
 		}
 		return map[string]any{"namespaces": filtered}, nil

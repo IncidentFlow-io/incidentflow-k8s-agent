@@ -1,7 +1,14 @@
+{{- $systemNamespaces := list "kube-system" "kube-public" "kube-node-lease" }}
+{{- if has .Release.Namespace $systemNamespaces }}
+{{- fail (printf "cannot install IncidentFlow Agent in system namespace %q" .Release.Namespace) }}
+{{- end }}
 {{- if eq (len .Values.namespaceAllowlist) 0 }}
 {{- fail "namespaceAllowlist must contain at least one namespace" }}
 {{- end }}
 {{- range $namespace := .Values.namespaceAllowlist }}
+{{- if has $namespace $systemNamespaces }}
+{{- fail (printf "namespaceAllowlist cannot include system namespace %q" $namespace) }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
