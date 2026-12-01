@@ -38,6 +38,7 @@ five seconds. A `consistency: fresh` pod-list request uses the live API.
 | namespaceDiscovery.enabled | bool | `false` | Grants the agent only cluster-scoped `list namespaces` for the Access Control admin UI; it does not expand pod or log access. |
 | networkPolicy.gatewayCIDRs | list | required when NetworkPolicy is enabled | Public egress CIDRs of the IncidentFlow Gateway. |
 | networkPolicy.kubernetesAPICIDRs | list | required when NetworkPolicy is enabled | CIDRs of the Kubernetes API endpoint. |
+| networkPolicy.kubernetesAPIPorts | list | `[443, 6443]` | TCP ports allowed to the Kubernetes API CIDRs: the `kubernetes` Service port and the API server endpoint port behind it (`kubectl get endpoints kubernetes`). |
 | networkPolicy.istioControlPlaneCIDRs | list | `[]` | Istiod XDS/SDS service CIDRs, required when a sidecar is injected. |
 | networkPolicy.platformAPICIDRs | list | `[]` | Platform API service CIDRs for registration and credential rotation. |
 | networkPolicy.otelCollectorCIDRs | list | `[]` | OTEL collector service CIDRs when tracing is enabled. |
