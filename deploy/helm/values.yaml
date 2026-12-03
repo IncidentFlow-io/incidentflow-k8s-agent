@@ -66,6 +66,13 @@ namespaceDenylist:
   - kube-node-lease
 # - monitoring
 
+rbac:
+  istio:
+    # -- Grant read-only get/list on Istio VirtualServices, DestinationRules and
+    # AuthorizationPolicies in every allowlisted namespace. Without Istio CRDs
+    # these rules are inert and the Istio commands answer `available: false`.
+    enabled: true
+
 # Optional cluster-scoped namespace discovery for the Access Control admin UI.
 # It grants only `list namespaces`; it does not expand read access to pods, logs,
 # or any other namespaced resource. Enable only if admins may see every namespace name.

@@ -78,3 +78,21 @@ type DescribePodParams struct {
 	Namespace string `json:"namespace"`
 	Pod       string `json:"pod"`
 }
+
+type ListEndpointSlicesParams struct {
+	Namespace   string `json:"namespace,omitempty"`
+	ServiceName string `json:"service_name,omitempty"`
+}
+
+type ListHPAParams struct {
+	Namespace string `json:"namespace,omitempty"`
+}
+
+type GetHPAParams struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+}
+
+type ListIstioParams struct {
+	Namespace string `json:"namespace,omitempty"`
+}

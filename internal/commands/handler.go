@@ -21,4 +21,10 @@ type Kubernetes interface {
 	GetServiceEndpoints(ctx context.Context, namespace, serviceName string) (kube.ServiceEndpointStatus, error)
 	GetRolloutStatus(ctx context.Context, namespace, name string) (kube.RolloutStatus, error)
 	DescribePod(ctx context.Context, namespace, name string) (kube.PodDescription, error)
+	ListEndpointSlices(ctx context.Context, namespace, serviceName string) ([]kube.EndpointSlice, bool, error)
+	ListHPAs(ctx context.Context, namespace string) ([]kube.HorizontalPodAutoscaler, bool, error)
+	GetHPA(ctx context.Context, namespace, name string) (kube.HorizontalPodAutoscaler, error)
+	ListIstioVirtualServices(ctx context.Context, namespace string) ([]kube.IstioVirtualService, bool, error)
+	ListIstioDestinationRules(ctx context.Context, namespace string) ([]kube.IstioDestinationRule, bool, error)
+	ListIstioAuthorizationPolicies(ctx context.Context, namespace string) ([]kube.IstioAuthorizationPolicy, bool, error)
 }

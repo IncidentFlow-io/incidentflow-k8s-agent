@@ -54,6 +54,24 @@ func (fakeKube) GetRolloutStatus(context.Context, string, string) (kube.RolloutS
 func (fakeKube) DescribePod(context.Context, string, string) (kube.PodDescription, error) {
 	return kube.PodDescription{}, nil
 }
+func (fakeKube) ListEndpointSlices(_ context.Context, namespace, serviceName string) ([]kube.EndpointSlice, bool, error) {
+	return []kube.EndpointSlice{{Name: serviceName + "-abc", Namespace: namespace, ServiceName: serviceName}}, false, nil
+}
+func (fakeKube) ListHPAs(_ context.Context, namespace string) ([]kube.HorizontalPodAutoscaler, bool, error) {
+	return []kube.HorizontalPodAutoscaler{{Name: "reviews", Namespace: namespace}}, namespace == "big", nil
+}
+func (fakeKube) GetHPA(_ context.Context, namespace, name string) (kube.HorizontalPodAutoscaler, error) {
+	return kube.HorizontalPodAutoscaler{Name: name, Namespace: namespace}, nil
+}
+func (fakeKube) ListIstioVirtualServices(_ context.Context, namespace string) ([]kube.IstioVirtualService, bool, error) {
+	return []kube.IstioVirtualService{{Name: "reviews", Namespace: namespace}}, false, nil
+}
+func (fakeKube) ListIstioDestinationRules(_ context.Context, namespace string) ([]kube.IstioDestinationRule, bool, error) {
+	return []kube.IstioDestinationRule{{Name: "reviews", Namespace: namespace}}, false, nil
+}
+func (fakeKube) ListIstioAuthorizationPolicies(_ context.Context, namespace string) ([]kube.IstioAuthorizationPolicy, bool, error) {
+	return []kube.IstioAuthorizationPolicy{{Name: "deny-all", Namespace: namespace}}, false, nil
+}
 
 func TestRouterRejectsUnsupportedAction(t *testing.T) {
 	router := NewRouter(fakeKube{}, security.NewNamespaceGuard([]string{"prod"}, nil), security.Limits{DefaultTailLines: 200, MaxTailLines: 1000, MaxLogBytes: 100})
