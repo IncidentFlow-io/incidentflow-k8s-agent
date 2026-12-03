@@ -237,6 +237,24 @@
       "title": "namespaceDenylist",
       "type": "array"
     },
+    "rbac": {
+      "additionalProperties": false,
+      "description": "Optional read-only RBAC rules in allowlisted namespaces.",
+      "properties": {
+        "istio": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": true,
+              "description": "Grant get/list on Istio VirtualServices, DestinationRules and AuthorizationPolicies.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "namespaceDiscovery": {
       "additionalProperties": false,
       "description": "Optional cluster-scoped namespace discovery for the Access Control admin UI.",

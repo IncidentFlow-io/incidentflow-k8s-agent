@@ -36,6 +36,7 @@ five seconds. A `consistency: fresh` pod-list request uses the live API.
 | logLevel | string | `"info"` | Log level for the agent process. One of: debug, info, warn, error. |
 | namespaceAllowlist | list | required | Mandatory namespace allowlist. The chart creates Role/RoleBinding pairs only in these namespaces; cluster-wide RBAC is never created. |
 | namespaceDiscovery.enabled | bool | `false` | Grants the agent only cluster-scoped `list namespaces` for the Access Control admin UI; it does not expand pod or log access. |
+| rbac.istio.enabled | bool | `true` | Adds read-only `get`/`list` on Istio `virtualservices`, `destinationrules` (networking.istio.io) and `authorizationpolicies` (security.istio.io) to each allowlisted namespace Role. Without Istio CRDs the rules are inert and the Istio commands return `available: false`. |
 | networkPolicy.gatewayCIDRs | list | required when NetworkPolicy is enabled | Public egress CIDRs of the IncidentFlow Gateway. |
 | networkPolicy.kubernetesAPICIDRs | list | required when NetworkPolicy is enabled | CIDRs of the Kubernetes API endpoint. |
 | networkPolicy.kubernetesAPIPorts | list | `[443, 6443]` | TCP ports allowed to the Kubernetes API CIDRs: the `kubernetes` Service port and the API server endpoint port behind it (`kubectl get endpoints kubernetes`). |

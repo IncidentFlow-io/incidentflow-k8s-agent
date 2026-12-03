@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -367,6 +368,79 @@ func (r *Router) dispatch(ctx context.Context, cmd apiv1.Command) (any, error) {
 			span.SetStatus(codes.Ok, "")
 		}
 		return map[string]any{"description": desc}, err
+
+	case ActionListEndpointSlices:
+		params, err := decodeParams[apiv1.ListEndpointSlicesParams](cmd)
+		if err != nil {
+			return nil, invalidParams(err)
+		}
+		if params.ServiceName != "" {
+			if params.Namespace == "" {
+				return nil, invalidParams(errors.New("service_name requires a namespace"))
+			}
+			if problems := validation.IsDNS1035Label(params.ServiceName); len(problems) > 0 {
+				return nil, invalidParams(errors.New("service_name must be a DNS label"))
+			}
+		}
+		if err := r.guard.Check(params.Namespace); err != nil {
+			return nil, namespaceDenied(err)
+		}
+		items, truncated, err := listAcross(ctx, r, "k8s.api.list_endpointslices", params.Namespace,
+			func(ctx context.Context, namespace string) ([]kube.EndpointSlice, bool, error) {
+				return r.kube.ListEndpointSlices(ctx, namespace, params.ServiceName)
+			})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"endpointslices": items, "truncated": truncated}, nil
+
+	case ActionListHPA:
+		params, err := decodeParams[apiv1.ListHPAParams](cmd)
+		if err != nil {
+			return nil, invalidParams(err)
+		}
+		if err := r.guard.Check(params.Namespace); err != nil {
+			return nil, namespaceDenied(err)
+		}
+		items, truncated, err := listAcross(ctx, r, "k8s.api.list_hpa", params.Namespace, r.kube.ListHPAs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"hpas": items, "truncated": truncated}, nil
+
+	case ActionGetHPA:
+		params, err := decodeParams[apiv1.GetHPAParams](cmd)
+		if err != nil {
+			return nil, invalidParams(err)
+		}
+		if params.Namespace == "" || params.Name == "" {
+			return nil, invalidParams(errors.New("namespace and name are required"))
+		}
+		if problems := validation.IsDNS1123Subdomain(params.Name); len(problems) > 0 {
+			return nil, invalidParams(errors.New("name must be a DNS subdomain"))
+		}
+		if err := r.guard.Check(params.Namespace); err != nil {
+			return nil, namespaceDenied(err)
+		}
+		ctx, span := observability.Tracer.Start(ctx, "k8s.api.get_hpa")
+		defer span.End()
+		span.SetAttributes(attribute.String("k8s.namespace", params.Namespace), attribute.String("k8s.hpa", params.Name))
+		hpa, err := r.kube.GetHPA(ctx, params.Namespace, params.Name)
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return nil, err
+		}
+		span.SetStatus(codes.Ok, "")
+		return map[string]any{"hpa": hpa}, nil
+
+	case ActionListIstioVirtualServices:
+		return listIstio(ctx, r, cmd, "k8s.api.list_istio_virtualservices", "virtualservices", r.kube.ListIstioVirtualServices)
+
+	case ActionListIstioDestinationRules:
+		return listIstio(ctx, r, cmd, "k8s.api.list_istio_destinationrules", "destinationrules", r.kube.ListIstioDestinationRules)
+
+	case ActionListIstioAuthorizationPolicies:
+		return listIstio(ctx, r, cmd, "k8s.api.list_istio_authorizationpolicies", "authorizationpolicies", r.kube.ListIstioAuthorizationPolicies)
 	}
 	// ValidateCommand rejects unknown actions before dispatch is called.
 	return nil, fmt.Errorf("unsupported action %q", cmd.Action)
@@ -412,6 +486,71 @@ func parallelMapTraced[T any](
 		}
 	}
 	return all, nil
+}
+
+// listAcross runs fn for one namespace, or for every allowed namespace when
+// namespace is empty, and reports whether any per-namespace result was
+// truncated by the response-size limits.
+func listAcross[T any](
+	ctx context.Context,
+	r *Router,
+	spanName string,
+	namespace string,
+	fn func(context.Context, string) ([]T, bool, error),
+) ([]any, bool, error) {
+	namespaces := []string{namespace}
+	if namespace == "" {
+		allowed, err := r.allowedNamespaces(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		namespaces = allowed
+	}
+	var truncated atomic.Bool
+	items, err := parallelMapTraced(ctx, spanName, namespaces, func(ctx context.Context, ns string) ([]T, error) {
+		out, cut, err := fn(ctx, ns)
+		if cut {
+			truncated.Store(true)
+		}
+		return out, err
+	})
+	if items == nil {
+		items = []any{}
+	}
+	return items, truncated.Load(), err
+}
+
+// listIstio handles the Istio list commands. A cluster without the Istio v1
+// CRDs is a normal condition for investigations, so it is reported as
+// available=false instead of an error.
+func listIstio[T any](
+	ctx context.Context,
+	r *Router,
+	cmd apiv1.Command,
+	spanName string,
+	key string,
+	fn func(context.Context, string) ([]T, bool, error),
+) (any, error) {
+	params, err := decodeParams[apiv1.ListIstioParams](cmd)
+	if err != nil {
+		return nil, invalidParams(err)
+	}
+	if err := r.guard.Check(params.Namespace); err != nil {
+		return nil, namespaceDenied(err)
+	}
+	items, truncated, err := listAcross(ctx, r, spanName, params.Namespace, fn)
+	if errors.Is(err, kube.ErrIstioCRDNotInstalled) {
+		return map[string]any{
+			key:         []any{},
+			"available": false,
+			"reason":    "istio_crd_not_installed",
+			"message":   err.Error(),
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{key: items, "available": true, "truncated": truncated}, nil
 }
 
 // parallelMap is kept for compatibility with existing tests.

@@ -11,6 +11,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -19,6 +20,7 @@ const namespaceCacheTTL = 30 * time.Second
 
 type Service struct {
 	client       kubernetes.Interface
+	dynamic      dynamic.Interface
 	discovery    discovery.DiscoveryInterface
 	podCaches    map[string]*podCache
 	podLists     singleflight.Group
@@ -41,11 +43,22 @@ func NewInClusterService() (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create Kubernetes client: %w", err)
 	}
-	return NewService(client), nil
+	dynamicClient, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create Kubernetes dynamic client: %w", err)
+	}
+	return NewService(client).WithDynamic(dynamicClient), nil
 }
 
 func NewService(client kubernetes.Interface) *Service {
 	return &Service{client: client, discovery: client.Discovery(), podListSlots: make(chan struct{}, 3)}
+}
+
+// WithDynamic attaches the dynamic client used exclusively for the fixed,
+// read-only Istio GVRs in istio.go. It is never used for arbitrary resources.
+func (s *Service) WithDynamic(client dynamic.Interface) *Service {
+	s.dynamic = client
+	return s
 }
 
 type Namespace struct {

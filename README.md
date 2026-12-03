@@ -92,10 +92,39 @@ helm upgrade --install incidentflow-k8s-agent ./deploy/helm \
 | `k8s.list_deployments` | List deployments |
 | `k8s.list_services` | List services |
 | `k8s.get_rollout_status` | Get rollout status for a deployment |
+| `k8s.get_service_endpoints` | Ready / total endpoint counts for one Service |
+| `k8s.describe_pod` | Pod spec, status and recent events |
+| `k8s.list_endpointslices` | EndpointSlices (`discovery.k8s.io/v1`); optional `service_name` filters by label `kubernetes.io/service-name` (requires `namespace`) |
+| `k8s.list_hpa` | HorizontalPodAutoscalers (`autoscaling/v2`): min/max, current/desired replicas, metrics (target vs current), conditions, `at_max_replicas` |
+| `k8s.get_hpa` | One HPA by `namespace` + `name`, same shape as `list_hpa` |
+| `k8s.list_istio_virtualservices` | Istio VirtualServices (`networking.istio.io/v1`): hosts, gateways, HTTP routes with destinations/weights, timeouts, retries, fault delay/abort |
+| `k8s.list_istio_destinationrules` | Istio DestinationRules (`networking.istio.io/v1`): host, subsets, load balancer, TLS mode, connection pool, outlier detection |
+| `k8s.list_istio_authorizationpolicies` | Istio AuthorizationPolicies (`security.istio.io/v1`): action, selector, rules summary, effect hint (e.g. ALLOW with no rules = deny all) |
+
+All commands accept `namespace`; when omitted, list commands run over every
+allowlisted namespace. Namespaces outside the allowlist or in the denylist are
+rejected with `NAMESPACE_DENIED`.
+
+### Response limits for diagnostics commands
+
+`list_endpointslices`, `list_hpa` and the Istio commands return at most 100
+objects per namespace (`truncated: true` when more exist), at most 100
+endpoints per EndpointSlice, 20 entries for nested lists (routes, rules,
+subsets, metrics, conditions) and 512 characters per free-form string. Istio
+summaries expose header-match **names** and `when` condition **keys** only,
+never their values.
+
+### Istio commands without Istio
+
+The dynamic client is used only for the three fixed Istio GVRs above. If the
+CRDs (or their `v1` version, Istio ≥ 1.22) are not served, the command
+succeeds with `{"available": false, "reason": "istio_crd_not_installed"}` and
+an empty list. If the chart was installed with `rbac.istio.enabled=false`, the
+command fails with `RBAC_DENIED`.
 
 ## Security model
 
-- Read-only Kubernetes RBAC for workloads.
+- Read-only Kubernetes RBAC for workloads (pods, logs, events, services, endpoints, EndpointSlices, deployments, HPAs and — with `rbac.istio.enabled`, the default — Istio VirtualServices, DestinationRules, AuthorizationPolicies). No access to Secrets (other than the agent's own credentials Secret) or ConfigMaps.
 - Minimal credentials Secret access: the agent can only get its own credentials Secret; an external controller owns rotation.
 - No exec, apply, delete, patch, or mutation commands.
 - System namespaces are always blocked: `kube-system`, `kube-public`, `kube-node-lease`.
