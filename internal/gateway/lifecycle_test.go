@@ -2,8 +2,13 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -92,15 +97,11 @@ func TestPolicyAllowsOnlyConfiguredReadAccess(t *testing.T) {
 }
 
 func TestServeConnectionStopsWorkersOnCancel(t *testing.T) {
-	t.Skip("connection lifecycle uses plaintext local WebSockets; production code rejects ws://")
 	closeCodes := make(chan int, 20)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Skipf("loopback listener unavailable: %v", err)
-	}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 		if err != nil {
+			t.Errorf("upgrade: %v", err)
 			return
 		}
 		defer conn.Close()
@@ -112,21 +113,18 @@ func TestServeConnectionStopsWorkersOnCancel(t *testing.T) {
 				return
 			}
 		}
-	})}
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
-	})
-
-	url := "ws://" + listener.Addr().String() + "/agents/ws"
+	}))
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	dialer := &websocket.Dialer{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	url := "wss" + strings.TrimPrefix(server.URL, "https") + "/agents/ws"
 	client := NewClient(Options{
 		GatewayURL: url, Identity: auth.Identity{Token: "if_agent_test"}, ClusterName: "test", Version: "test",
 		Logger: zap.NewNop(), CommandTimeout: time.Second, HeartbeatPeriod: time.Hour,
 	})
 	for i := 0; i < 20; i++ {
-		conn, err := dialWebSocket(context.Background(), websocket.DefaultDialer, url, client.identity, "test", "test", time.Hour)
+		conn, err := dialWebSocket(t.Context(), dialer, url, client.identity, "test", "test", time.Hour)
 		if err != nil {
 			t.Fatalf("dial %d: %v", i, err)
 		}
@@ -150,6 +148,61 @@ func TestServeConnectionStopsWorkersOnCancel(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("serve %d did not send a close frame", i)
 		}
+	}
+}
+
+func TestRunReconnectsAfterPeerInterruption(t *testing.T) {
+	var connections atomic.Int32
+	recovered := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+			return
+		}
+		defer conn.Close()
+		if r.URL.Query().Get("agent_id") != "fixture-agent" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("reconnect did not carry the existing registration")
+		}
+		switch connections.Add(1) {
+		case 1:
+			_ = conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseGoingAway, "restarting"),
+				time.Now().Add(time.Second))
+		case 2:
+			// Return without a close frame to simulate loss of the peer.
+		case 3:
+			close(recovered)
+			_, _, _ = conn.ReadMessage()
+		default:
+			t.Error("unexpected extra connection")
+		}
+	}))
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client := NewClient(Options{
+		GatewayURL:      "wss" + strings.TrimPrefix(server.URL, "https") + "/agents/ws",
+		Identity:        auth.Identity{AgentID: "fixture-agent", Token: "fixture"},
+		HeartbeatPeriod: time.Hour,
+		Logger:          zap.NewNop(),
+	})
+	client.dialer = &websocket.Dialer{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- client.Run(ctx) }()
+	select {
+	case <-recovered:
+		cancel()
+	case <-ctx.Done():
+		t.Fatal("agent did not reconnect")
+	}
+	if err := <-finished; err != context.Canceled {
+		t.Fatalf("unexpected shutdown result: %v", err)
+	}
+	if connections.Load() != 3 {
+		t.Fatalf("got %d connections, want 3", connections.Load())
 	}
 }
 

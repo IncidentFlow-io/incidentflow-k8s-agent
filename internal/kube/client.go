@@ -95,8 +95,21 @@ type ContainerStatus struct {
 }
 
 type LogResult struct {
-	Logs      string `json:"logs"`
-	Truncated bool   `json:"truncated"`
+	Logs      string      `json:"logs"`
+	Truncated bool        `json:"truncated"`
+	Coverage  LogCoverage `json:"coverage"`
+}
+
+type LogCoverage struct {
+	SinceMinutes     *int64     `json:"since_minutes,omitempty"`
+	Container        string     `json:"container,omitempty"`
+	TailLines        int64      `json:"tail_lines"`
+	ReturnedLines    int64      `json:"returned_lines"`
+	LineLimitReached bool       `json:"line_limit_reached"`
+	ByteTruncated    bool       `json:"byte_truncated"`
+	Status           string     `json:"status"`
+	FirstTimestamp   *time.Time `json:"first_timestamp,omitempty"`
+	LastTimestamp    *time.Time `json:"last_timestamp,omitempty"`
 }
 
 type Event struct {

@@ -32,7 +32,7 @@ func (fakeKube) ListPodsForHealth(ctx context.Context, namespace string, maxAge 
 func (fakeKube) GetPod(context.Context, string, string) (kube.Pod, error) {
 	return kube.Pod{Name: "p"}, nil
 }
-func (fakeKube) GetPodLogs(context.Context, string, string, string, int64, int64) (kube.LogResult, error) {
+func (fakeKube) GetPodLogs(context.Context, string, string, string, int64, *int64, int64) (kube.LogResult, error) {
 	return kube.LogResult{Logs: "ok"}, nil
 }
 func (fakeKube) ListEvents(context.Context, string) ([]kube.Event, error) { return nil, nil }
@@ -169,5 +169,23 @@ func TestRouterDiscoveryDoesNotApplyOperationalNamespacePolicy(t *testing.T) {
 	namespaces := data["namespaces"].([]any)
 	if len(namespaces) != 2 || !data["complete"].(bool) {
 		t.Fatalf("discovery must return the complete RBAC-visible inventory: %#v", data)
+	}
+}
+
+func TestRouterRejectsInvalidLogWindow(t *testing.T) {
+	router := NewRouter(fakeKube{}, security.NewNamespaceGuard([]string{"prod"}, nil), security.Limits{DefaultTailLines: 200, MaxTailLines: 1000, MaxLogBytes: 100})
+	for _, params := range []string{
+		`{"namespace":"prod","pod":"p","since_minutes":0}`,
+		`{"namespace":"prod","pod":"p","since_minutes":10081}`,
+		`{"namespace":"prod","pod":"p","since_minutes":-1}`,
+		`{"namespace":"prod","pod":"p","since_minutes":"180"}`,
+	} {
+		resp := router.Handle(t.Context(), apiv1.Command{
+			ID: "req", Type: apiv1.MessageTypeCommand, Action: ActionGetPodLogs,
+			Params: json.RawMessage(params),
+		})
+		if resp.Status != apiv1.StatusError || resp.Error.Code != apiv1.ErrInvalidParams {
+			t.Fatalf("unexpected response for %s: %#v", params, resp)
+		}
 	}
 }

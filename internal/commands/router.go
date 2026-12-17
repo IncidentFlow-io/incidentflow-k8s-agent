@@ -185,6 +185,9 @@ func (r *Router) dispatch(ctx context.Context, cmd apiv1.Command) (any, error) {
 		if err := r.guard.Check(params.Namespace); err != nil {
 			return nil, namespaceDenied(err)
 		}
+		if params.SinceMinutes != nil && (*params.SinceMinutes < 1 || *params.SinceMinutes > 10080) {
+			return nil, invalidParams(errors.New("since_minutes must be between 1 and 10080"))
+		}
 		ctx, span := observability.Tracer.Start(ctx, "k8s.api.get_pod_logs")
 		defer span.End()
 		tail := r.limits.TailLines(params.TailLines)
@@ -194,7 +197,7 @@ func (r *Router) dispatch(ctx context.Context, cmd apiv1.Command) (any, error) {
 			attribute.String("k8s.container", params.Container),
 			attribute.Int64("k8s.tail_lines", tail),
 		)
-		logs, err := r.kube.GetPodLogs(ctx, params.Namespace, params.Pod, params.Container, tail, r.limits.MaxLogBytes)
+		logs, err := r.kube.GetPodLogs(ctx, params.Namespace, params.Pod, params.Container, tail, params.SinceMinutes, r.limits.MaxLogBytes)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
 		} else {

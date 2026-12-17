@@ -49,10 +49,11 @@ type GetPodParams struct {
 }
 
 type GetPodLogsParams struct {
-	Namespace string `json:"namespace"`
-	Pod       string `json:"pod"`
-	Container string `json:"container,omitempty"`
-	TailLines int64  `json:"tail_lines,omitempty"`
+	Namespace    string `json:"namespace"`
+	Pod          string `json:"pod"`
+	Container    string `json:"container,omitempty"`
+	TailLines    int64  `json:"tail_lines,omitempty"`
+	SinceMinutes *int64 `json:"since_minutes,omitempty"`
 }
 
 type ListEventsParams struct {
