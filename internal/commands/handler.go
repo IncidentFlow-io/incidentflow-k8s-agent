@@ -13,7 +13,7 @@ type Kubernetes interface {
 	ListPodsForDeployment(ctx context.Context, namespace, deployment string) ([]kube.Pod, error)
 	ListPodsForHealth(ctx context.Context, namespace string, maxAge time.Duration) ([]kube.Pod, bool, error)
 	GetPod(ctx context.Context, namespace, name string) (kube.Pod, error)
-	GetPodLogs(ctx context.Context, namespace, pod, container string, tailLines int64, maxBytes int64) (kube.LogResult, error)
+	GetPodLogs(ctx context.Context, namespace, pod, container string, tailLines int64, sinceMinutes *int64, maxBytes int64) (kube.LogResult, error)
 	ListEvents(ctx context.Context, namespace string) ([]kube.Event, error)
 	ListEventsForDeployment(ctx context.Context, namespace, deployment string) ([]kube.Event, error)
 	ListDeployments(ctx context.Context, namespace string) ([]kube.Deployment, error)

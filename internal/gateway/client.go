@@ -104,6 +104,8 @@ func NewClient(opts Options) *Client {
 
 func (c *Client) Run(ctx context.Context) error {
 	backoff := NewBackoff(time.Second, 30*time.Second)
+	var disconnectedAt time.Time
+	failedDials := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -111,36 +113,63 @@ func (c *Client) Run(ctx context.Context) error {
 		conn, err := dialWebSocket(ctx, c.dialer, c.gatewayURL, c.identity, c.clusterName, c.version, c.heartbeatPeriod)
 		if err != nil {
 			if errors.Is(err, ErrAccessRevoked) {
+				c.logger.Warn("gateway authentication failed", zap.String("reason", "access_revoked"))
 				return err
 			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failedDials++
 			delay := backoff.Next()
-			c.logger.Warn("gateway connection failed", zap.Error(err), zap.Int64("retry_in_ms", delay.Milliseconds()))
+			reason := "temporary_connectivity_failure"
+			if failedDials >= 5 {
+				reason = "persistent_connectivity_failure"
+			}
+			c.logger.Warn("gateway connection failed", zap.Error(err), zap.String("reason", reason),
+				zap.Int("consecutive_failures", failedDials), zap.Int64("retry_in_ms", delay.Milliseconds()))
 			if !sleepContext(ctx, delay) {
 				return ctx.Err()
 			}
 			continue
 		}
+		connectedAt := time.Now()
+		if !disconnectedAt.IsZero() {
+			elapsed := connectedAt.Sub(disconnectedAt)
+			telemetry.GatewayReconnectDuration.Observe(elapsed.Seconds())
+			c.logger.Info("gateway reconnected", zap.Duration("reconnect_duration", elapsed))
+			disconnectedAt = time.Time{}
+		}
+		failedDials = 0
 		c.logger.Info("connected to IncidentFlow Agent Gateway")
 		telemetry.GatewayConnected.Set(1)
-		connectedAt := time.Now()
 		err = c.serveConnection(ctx, conn)
+		disconnectedAt = time.Now()
+		connectionDuration := disconnectedAt.Sub(connectedAt)
+		telemetry.GatewayConnectionDuration.Observe(connectionDuration.Seconds())
 		telemetry.GatewayConnected.Set(0)
 		if c.onConnectionState != nil {
 			c.onConnectionState(false)
 		}
-		if errors.Is(err, context.Canceled) {
-			return err
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		var closeErr *websocket.CloseError
 		if errors.As(err, &closeErr) && closeErr.Code == websocket.ClosePolicyViolation {
+			c.logger.Warn("gateway authentication failed", zap.String("reason", "policy_violation"))
 			return fmt.Errorf("%w: %v", ErrAccessRevoked, err)
 		}
-		if time.Since(connectedAt) >= stableConnectionDuration {
+		if connectionDuration >= stableConnectionDuration {
 			backoff.Reset()
 		}
 		telemetry.GatewayReconnects.Inc()
 		delay := backoff.Next()
-		c.logger.Warn("gateway connection closed; reconnecting", zap.Error(err), zap.Int64("retry_in_ms", delay.Milliseconds()))
+		if closeErr != nil && (closeErr.Code == websocket.CloseNormalClosure || closeErr.Code == websocket.CloseGoingAway) {
+			c.logger.Info("gateway connection closed; reconnecting", zap.Int("close_code", closeErr.Code),
+				zap.String("reason", "peer_close"), zap.Int64("retry_in_ms", delay.Milliseconds()))
+		} else {
+			c.logger.Warn("gateway connection closed; reconnecting", zap.Error(err),
+				zap.String("reason", "connection_interrupted"), zap.Int64("retry_in_ms", delay.Milliseconds()))
+		}
 		if !sleepContext(ctx, delay) {
 			return ctx.Err()
 		}
@@ -198,6 +227,7 @@ func (c *Client) heartbeat(ctx context.Context, conn *websocket.Conn, errCh chan
 			c.writeMu.Lock()
 			pingErr := conn.WriteControl(websocket.PingMessage, []byte("ping"), time.Now().Add(10*time.Second))
 			if pingErr == nil {
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				hbMsg, _ := json.Marshal(map[string]string{"type": "heartbeat"})
 				pingErr = conn.WriteMessage(websocket.TextMessage, hbMsg)
 			}
@@ -317,11 +347,16 @@ func (c *Client) writeResponse(conn *websocket.Conn, resp apiv1.Response) {
 		c.logger.Error("encode command response", zap.String("command_id", resp.ID), zap.Error(err))
 		return
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+	if err := c.writeCommandMessage(conn, data); err != nil {
 		c.logger.Warn("write command response failed", zap.String("command_id", resp.ID), zap.Error(err))
 	}
+}
+
+func (c *Client) writeCommandMessage(conn *websocket.Conn, data []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return conn.WriteMessage(websocket.TextMessage, data)
 }
 
 // reportConnectionError never blocks a shutdown path. The first error wakes
@@ -376,9 +411,7 @@ func (c *Client) handleCommand(ctx context.Context, conn *websocket.Conn, cmd ap
 		c.logger.Error("encode command response", zap.String("command_id", cmd.ID), zap.Error(err))
 		return
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+	if err := c.writeCommandMessage(conn, data); err != nil {
 		c.logger.Warn("write command response failed", zap.String("command_id", cmd.ID), zap.Error(err))
 		return
 	}

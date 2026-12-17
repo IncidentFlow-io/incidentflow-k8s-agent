@@ -92,6 +92,18 @@ var (
 		Name: "gateway_reconnects_total",
 		Help: "Total number of gateway WebSocket reconnects.",
 	})
+
+	GatewayConnectionDuration = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "gateway_connection_duration_seconds",
+		Help:    "Lifetime of an established gateway WebSocket connection.",
+		Buckets: []float64{1, 5, 15, 30, 60, 300, 900, 3600, 14400},
+	})
+
+	GatewayReconnectDuration = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "gateway_reconnect_duration_seconds",
+		Help:    "Time from gateway connection loss to a successful reconnection.",
+		Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 30, 60, 300},
+	})
 )
 
 // NewMetricsServer builds an HTTP server exposing Prometheus metrics on
