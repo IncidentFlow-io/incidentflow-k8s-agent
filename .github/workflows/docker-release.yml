@@ -15,6 +15,8 @@ env:
   IMAGE: ghcr.io/incidentflow-io/incidentflow-k8s-agent
   INFRA_VALUES_DEV: helm/incidentflow-k8s-agent/values-dev.yaml
   INFRA_VALUES_PROD: helm/incidentflow-k8s-agent/values-prod.yaml
+  # DEMO runs the same build as DEV: every dev release updates both.
+  INFRA_VALUES_DEMO: helm/incidentflow-k8s-agent/values-demo.yaml
 
 jobs:
   prepare:
@@ -30,7 +32,7 @@ jobs:
 
           if [[ "$version" == dev-v* ]]; then
             environment="dev"
-            values_file="${INFRA_VALUES_DEV}"
+            values_file="${INFRA_VALUES_DEV} ${INFRA_VALUES_DEMO}"
           else
             environment="prod"
             values_file="${INFRA_VALUES_PROD}"
@@ -170,24 +172,26 @@ jobs:
           set -euo pipefail
 
           version="${{ needs.prepare.outputs.version }}"
-          values_file="${{ needs.prepare.outputs.values_file }}"
+          read -r -a values_files <<< "${{ needs.prepare.outputs.values_file }}"
           environment="${{ needs.prepare.outputs.environment }}"
 
           export version
-          # The published agent chart is nested under the `agent` dependency
-          # in infrastructure's umbrella chart. Updating the root `image.tag`
-          # looks successful but does not change the deployed agent image.
-          yq -i '.agent.image.tag = strenv(version)' "$values_file"
+          for values_file in "${values_files[@]}"; do
+            # The published agent chart is nested under the `agent` dependency
+            # in infrastructure's umbrella chart. Updating the root `image.tag`
+            # looks successful but does not change the deployed agent image.
+            yq -i '.agent.image.tag = strenv(version)' "$values_file"
 
-          actual_version=$(yq -r '.agent.image.tag' "$values_file")
-          if [ "$actual_version" != "$version" ]; then
-            echo "ERROR: expected .agent.image.tag=$version, got $actual_version" >&2
-            exit 1
-          fi
+            actual_version=$(yq -r '.agent.image.tag' "$values_file")
+            if [ "$actual_version" != "$version" ]; then
+              echo "ERROR: expected .agent.image.tag=$version in $values_file, got $actual_version" >&2
+              exit 1
+            fi
+          done
 
           git config user.email "ci-bot@incidentflow.io"
           git config user.name "CI Bot"
-          git add "$values_file"
+          git add "${values_files[@]}"
 
           if git diff --cached --quiet; then
             echo "No changes to commit. Tag already matches current value."
