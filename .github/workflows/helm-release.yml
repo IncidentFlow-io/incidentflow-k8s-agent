@@ -1,5 +1,8 @@
 name: helm-release
 
+# Runs on our own runners (infrastructure/helm/gha-runner-scale-set).
+# To go back to GitHub's, set the repository variable BUILD_RUNNER=ubuntu-latest.
+# This repository is public: never use these runners in a workflow that pull requests can start.
 on:
   push:
     tags:
@@ -17,7 +20,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BUILD_RUNNER || 'gha-runner-small-local-light' }}
     outputs:
       chart_version: ${{ steps.meta.outputs.chart_version }}
       app_version: ${{ steps.meta.outputs.app_version }}
@@ -38,7 +41,7 @@ jobs:
           echo "app_version=${app_version}" >> "$GITHUB_OUTPUT"
 
   release:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BUILD_RUNNER || 'gha-runner-small-local-light' }}
     needs: prepare
     steps:
       - uses: actions/checkout@v7.0.1

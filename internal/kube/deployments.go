@@ -30,6 +30,9 @@ func (s *Service) GetRolloutStatus(ctx context.Context, namespace, name string) 
 	}
 	complete := deployment.Status.ObservedGeneration >= deployment.Generation &&
 		deployment.Status.UpdatedReplicas == desired &&
+		// An old pod still running means the new one has not taken over: during a surge
+		// ready/available count the old pod, even while the new one is crash-looping.
+		deployment.Status.Replicas == deployment.Status.UpdatedReplicas &&
 		deployment.Status.ReadyReplicas == desired &&
 		deployment.Status.AvailableReplicas == desired
 	message := "rollout is in progress"
